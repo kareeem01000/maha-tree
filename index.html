@@ -1,0 +1,342 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="robots" content="noindex, nofollow">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>a tree of light · for maha</title>
+<meta name="theme-color" content="#05060c">
+<meta name="description" content="a tree of light, for you.">
+<meta property="og:type" content="website">
+<meta property="og:title" content="a tree of light · for maha">
+<meta property="og:description" content="a tree of light, for you.">
+<style>
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#05060c;overflow:hidden}
+body{display:flex;justify-content:center;font-family:system-ui,-apple-system,'Segoe UI',Roboto,sans-serif}
+#app{position:relative;width:100%;max-width:480px;height:100dvh;background:#05060c;overflow:hidden}
+#gl{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#cap{position:absolute;left:0;right:0;top:11%;padding:0 26px;text-align:center;font-family:Georgia,'Times New Roman',serif;font-style:italic;color:#ffe9c9;font-size:clamp(17px,4.9vw,22px);line-height:1.45;opacity:0;transition:opacity .9s ease;text-shadow:0 0 26px rgba(255,190,90,.3),0 2px 12px rgba(0,0,0,.8)}
+#cap.on{opacity:1}
+#hint{position:absolute;left:0;right:0;bottom:23%;text-align:center;font-family:ui-monospace,Menlo,monospace;font-size:10px;letter-spacing:.26em;color:rgba(255,225,180,.42);opacity:0;transition:opacity 1.1s ease;pointer-events:none}
+#hint.on{opacity:1}
+#name{position:absolute;left:0;right:0;bottom:8%;text-align:center;font-family:Georgia,serif;font-style:italic;font-size:clamp(17px,5vw,22px);color:#ffe6bd;opacity:0;transition:opacity 1.4s ease;text-shadow:0 0 24px rgba(255,190,90,.45)}
+#name.on{opacity:.95}
+#fallback{position:absolute;inset:0;display:none;align-items:center;justify-content:center;color:#8a7a63;font-size:13px;text-align:center;padding:30px}
+</style>
+</head>
+<body>
+<div id="app">
+  <canvas id="gl"></canvas>
+  <div id="fallback">this page needs a browser with canvas</div>
+  <div id="cap">a tree of light, gathered for you</div>
+  <div id="hint">tap it, watch it scatter</div>
+  <div id="name">for maha</div>
+</div>
+<script>
+(function () {
+  'use strict';
+  var cv = document.getElementById('gl');
+  var ctx = cv.getContext('2d');
+  var W = 390, H = 844, DPR = 1;
+
+  var N = 1150;              // tree particles
+  var ORN = 46;              // ornaments
+  var parts = [];
+  var orns = [];
+  var sparks = [];
+  var start = 0, prevT = 0, pending = false;
+  var burst = 0;             // 0..1 burst energy
+  var burstT = -99;
+  var touchGlow = { x: -999, y: -999, a: 0 };
+
+  function nowT() { return (performance.now() - start) / 1000; }
+  function clamp(v, a, b) { return v < a ? a : (v > b ? b : v); }
+  function smooth(x) { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); }
+  function rnd(a, b) { return a + Math.random() * (b - a); }
+
+  var tree = { cx: 0, top: 0, base: 0, halfW: 0 };
+
+  var img = new Image();
+  var imgOk = false;
+  var photoM = document.createElement('canvas');
+  var pRect = { x: 0, y: 0, w: 0, h: 0 };
+
+  function buildPhoto() {
+    if (!imgOk) return;
+    var pw = Math.min(W * 0.66, 260);
+    var ph = pw * (img.height * 0.90 / img.width);
+    pRect = { x: (W - pw) / 2, y: tree.top + (tree.base - tree.top) * 0.34, w: pw, h: ph };
+    photoM.width = Math.max(2, Math.round(pw * DPR));
+    photoM.height = Math.max(2, Math.round(ph * DPR));
+    var mc = photoM.getContext('2d');
+    mc.setTransform(DPR, 0, 0, DPR, 0, 0);
+    mc.clearRect(0, 0, pw, ph);
+    mc.drawImage(img, 0, 0, img.width, Math.round(img.height * 0.90), 0, 0, pw, ph);
+    mc.globalCompositeOperation = 'destination-in';
+    var gv = mc.createLinearGradient(0, 0, 0, ph);
+    gv.addColorStop(0, 'rgba(0,0,0,0)');
+    gv.addColorStop(0.12, 'rgba(0,0,0,1)');
+    gv.addColorStop(0.86, 'rgba(0,0,0,1)');
+    gv.addColorStop(1, 'rgba(0,0,0,0)');
+    mc.fillStyle = gv; mc.fillRect(0, 0, pw, ph);
+    var gh = mc.createLinearGradient(0, 0, pw, 0);
+    gh.addColorStop(0, 'rgba(0,0,0,0)');
+    gh.addColorStop(0.16, 'rgba(0,0,0,1)');
+    gh.addColorStop(0.84, 'rgba(0,0,0,1)');
+    gh.addColorStop(1, 'rgba(0,0,0,0)');
+    mc.fillStyle = gh; mc.fillRect(0, 0, pw, ph);
+    mc.globalCompositeOperation = 'source-over';
+  }
+
+  function layout() {
+    W = cv.clientWidth || window.innerWidth;
+    H = cv.clientHeight || window.innerHeight;
+    DPR = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = Math.round(W * DPR); cv.height = Math.round(H * DPR);
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    tree.cx = W * 0.5;
+    tree.top = H * 0.19;
+    tree.base = H * 0.80;
+    tree.halfW = Math.min(W * 0.34, 150);
+    buildTargets();
+    buildPhoto();
+  }
+
+  function buildTargets() {
+    var i;
+    for (i = 0; i < parts.length; i++) assign(parts[i]);
+  }
+
+  function assign(p) {
+    // cone silhouette: pick a height, then a width that tapers upward, denser at the rim
+    var u = Math.pow(Math.random(), 0.72);           // 0 at top, 1 at base
+    var y = tree.top + u * (tree.base - tree.top);
+    var wMax = tree.halfW * (0.10 + 0.90 * u);
+    var side = Math.random() < 0.5 ? -1 : 1;
+    var edge = Math.random() < 0.55 ? 0.72 + 0.28 * Math.random() : Math.random();
+    var x = tree.cx + side * wMax * edge;
+    // a soft sag so branches droop
+    y += Math.sin(u * 9.2) * 3.2;
+    p.tx = x; p.ty = y;
+    p.hue = Math.random() < 0.16 ? rnd(140, 175) : rnd(34, 48);
+    p.size = rnd(0.9, 2.0);
+    p.ph = Math.random() * Math.PI * 2;
+    p.tw = rnd(0.6, 1.9);
+  }
+
+  function reset() {
+    parts.length = 0;
+    orns.length = 0;
+    for (var i = 0; i < N; i++) {
+      var p = {
+        x: tree.cx + rnd(-W * 0.5, W * 0.5),
+        y: H * 0.5 + rnd(-H * 0.3, H * 0.35),
+        vx: 0, vy: 0, tx: 0, ty: 0, size: 1.4, hue: 42, ph: 0, tw: 1, a: 0
+      };
+      assign(p);
+      parts.push(p);
+    }
+    for (var j = 0; j < ORN; j++) {
+      var u = Math.pow(Math.random(), 0.55);
+      var y = tree.top + 0.12 * (tree.base - tree.top) + u * 0.86 * (tree.base - tree.top);
+      var wMax = tree.halfW * (0.10 + 0.90 * ((y - tree.top) / (tree.base - tree.top)));
+      orns.push({
+        x: tree.cx + rnd(-0.88, 0.88) * wMax,
+        y: y,
+        r: rnd(2.0, 3.6),
+        hue: [348, 45, 150, 200, 320][Math.floor(Math.random() * 5)],
+        ph: Math.random() * Math.PI * 2
+      });
+    }
+  }
+
+  function onDown(e) {
+    var r = cv.getBoundingClientRect();
+    var p = e.touches ? e.touches[0] : e;
+    var x = p.clientX - r.left, y = p.clientY - r.top;
+    touchGlow.x = x; touchGlow.y = y; touchGlow.a = 1;
+    var dx = x - tree.cx, dy = y - (tree.top + (tree.base - tree.top) * 0.55);
+    var d = Math.sqrt(dx * dx + dy * dy);
+    if (d < Math.max(W * 0.55, 240)) {
+      burst = 1; burstT = nowT();
+      for (var i = 0; i < parts.length; i++) {
+        var q = parts[i];
+        var ax = q.x - x, ay = q.y - y;
+        var ad = Math.sqrt(ax * ax + ay * ay) || 1;
+        var f = rnd(90, 260) * (1 - Math.min(0.7, ad / (W * 0.7)));
+        q.vx += (ax / ad) * f + rnd(-40, 40);
+        q.vy += (ay / ad) * f - rnd(30, 90);
+      }
+      for (var k = 0; k < 26; k++) {
+        var ang = Math.random() * Math.PI * 2, sp = rnd(40, 220);
+        sparks.push({ x: x, y: y, vx: Math.cos(ang) * sp, vy: Math.sin(ang) * sp, life: 1, hue: rnd(30, 55) });
+      }
+    }
+  }
+
+  function step(dt, t) {
+    var gather = smooth((t - 2.4) / 3.0);          // particles fly to the tree
+    var i, p;
+    for (i = 0; i < parts.length; i++) {
+      p = parts[i];
+      if (p.vx || p.vy) {
+        p.x += p.vx * dt; p.y += p.vy * dt;
+        p.vx *= 0.94; p.vy = p.vy * 0.94 + 60 * dt;
+        if (Math.abs(p.vx) < 2 && Math.abs(p.vy) < 2) { p.vx = 0; p.vy = 0; }
+      } else {
+        var k = 0.06 + 0.10 * gather;
+        p.x += (p.tx - p.x) * k;
+        p.y += (p.ty - p.y) * k;
+      }
+      p.a = gather;
+    }
+    if (burst > 0 && t - burstT > 1.5) burst = Math.max(0, burst - dt * 0.9);
+    for (i = sparks.length - 1; i >= 0; i--) {
+      var s = sparks[i];
+      s.x += s.vx * dt; s.y += s.vy * dt;
+      s.vy += 150 * dt; s.vx *= 0.97; s.vy *= 0.97;
+      s.life -= dt * 0.85;
+      if (s.life <= 0) sparks.splice(i, 1);
+    }
+    if (touchGlow.a > 0) touchGlow.a = Math.max(0, touchGlow.a - dt * 1.2);
+  }
+
+  function draw(t) {
+    ctx.fillStyle = '#05060c';
+    ctx.fillRect(0, 0, W, H);
+
+    // night haze
+    var hz = ctx.createRadialGradient(tree.cx, tree.base, 20, tree.cx, tree.base, W * 1.05);
+    hz.addColorStop(0, 'rgba(30,26,52,0.55)');
+    hz.addColorStop(1, 'rgba(5,6,12,0)');
+    ctx.fillStyle = hz; ctx.fillRect(0, 0, W, H);
+
+    var i, p;
+
+    // the first spark, before anything gathers
+    if (t < 2.9) {
+      var seed = t < 1.5 ? smooth(t / 0.9) : 1 - smooth((t - 2.2) / 0.7);
+      var gx = tree.cx, gy = tree.top + (tree.base - tree.top) * 0.42;
+      var rg = ctx.createRadialGradient(gx, gy, 0, gx, gy, 90 * (0.6 + 0.4 * seed));
+      rg.addColorStop(0, 'rgba(255,236,190,' + (0.85 * seed).toFixed(3) + ')');
+      rg.addColorStop(0.25, 'rgba(255,190,90,' + (0.22 * seed).toFixed(3) + ')');
+      rg.addColorStop(1, 'rgba(255,170,60,0)');
+      ctx.fillStyle = rg;
+      ctx.beginPath(); ctx.arc(gx, gy, 90, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // she is inside the tree: the portrait comes up through the lights
+    var phOn = smooth((t - 6.2) / 1.6) * (1 - 0.45 * burst);
+    if (imgOk && phOn > 0.01) {
+      var halo = ctx.createRadialGradient(W / 2, pRect.y + pRect.h * 0.45, 10, W / 2, pRect.y + pRect.h * 0.45, pRect.w * 0.95);
+      halo.addColorStop(0, 'rgba(255,200,120,' + (0.18 * phOn).toFixed(3) + ')');
+      halo.addColorStop(1, 'rgba(255,170,60,0)');
+      ctx.fillStyle = halo;
+      ctx.fillRect(0, 0, W, H);
+      ctx.globalAlpha = 0.92 * phOn;
+      ctx.drawImage(photoM, pRect.x, pRect.y, pRect.w, pRect.h);
+      ctx.globalAlpha = 1;
+    }
+
+    // tree particles
+    ctx.globalCompositeOperation = 'lighter';
+    for (i = 0; i < parts.length; i++) {
+      p = parts[i];
+      if (p.a <= 0.01) continue;
+      var tw = 0.62 + 0.38 * Math.sin(t * p.tw * 1.7 + p.ph);
+      var al = p.a * tw * 0.85;
+      ctx.fillStyle = 'hsla(' + p.hue.toFixed(0) + ',92%,' + (58 + 16 * tw).toFixed(0) + '%,' + al.toFixed(3) + ')';
+      var r = p.size * (1 + burst * 1.4);
+      ctx.beginPath(); ctx.arc(p.x, p.y, r, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // ornaments
+    for (i = 0; i < orns.length; i++) {
+      var o = orns[i];
+      var pulse = 0.55 + 0.45 * Math.sin(t * 2.1 + o.ph);
+      var ga = ctx.createRadialGradient(o.x, o.y, 0, o.x, o.y, o.r * 5.5);
+      ga.addColorStop(0, 'hsla(' + o.hue + ',100%,70%,' + (0.85 * pulse).toFixed(3) + ')');
+      ga.addColorStop(0.4, 'hsla(' + o.hue + ',100%,62%,' + (0.28 * pulse).toFixed(3) + ')');
+      ga.addColorStop(1, 'hsla(' + o.hue + ',100%,60%,0)');
+      ctx.fillStyle = ga;
+      ctx.beginPath(); ctx.arc(o.x, o.y, o.r * 5.5, 0, Math.PI * 2); ctx.fill();
+      ctx.fillStyle = 'hsla(' + o.hue + ',100%,82%,' + (0.9 * pulse).toFixed(3) + ')';
+      ctx.beginPath(); ctx.arc(o.x, o.y, o.r * 0.62, 0, Math.PI * 2); ctx.fill();
+    }
+
+    // the star, and it carries her name
+    var starOn = smooth((t - 5.2) / 1.4);
+    if (starOn > 0.01) {
+      var sx = tree.cx, sy = tree.top - 6;
+      var fl = 0.75 + 0.25 * Math.sin(t * 2.6);
+      var sg = ctx.createRadialGradient(sx, sy, 0, sx, sy, 74 * fl);
+      sg.addColorStop(0, 'rgba(255,248,220,' + (0.95 * starOn).toFixed(3) + ')');
+      sg.addColorStop(0.18, 'rgba(255,214,120,' + (0.55 * starOn).toFixed(3) + ')');
+      sg.addColorStop(1, 'rgba(255,190,80,0)');
+      ctx.fillStyle = sg;
+      ctx.beginPath(); ctx.arc(sx, sy, 74 * fl, 0, Math.PI * 2); ctx.fill();
+      ctx.strokeStyle = 'rgba(255,238,190,' + (0.5 * starOn).toFixed(3) + ')';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(sx - 26 * fl, sy); ctx.lineTo(sx + 26 * fl, sy);
+      ctx.moveTo(sx, sy - 26 * fl); ctx.lineTo(sx, sy + 26 * fl);
+      ctx.stroke();
+    }
+
+    // sparks
+    for (i = 0; i < sparks.length; i++) {
+      var s = sparks[i];
+      ctx.fillStyle = 'hsla(' + s.hue.toFixed(0) + ',100%,72%,' + (s.life * 0.9).toFixed(3) + ')';
+      ctx.beginPath(); ctx.arc(s.x, s.y, 1.7, 0, Math.PI * 2); ctx.fill();
+    }
+
+    if (touchGlow.a > 0.01) {
+      var tg = ctx.createRadialGradient(touchGlow.x, touchGlow.y, 0, touchGlow.x, touchGlow.y, 70);
+      tg.addColorStop(0, 'rgba(255,226,170,' + (0.30 * touchGlow.a).toFixed(3) + ')');
+      tg.addColorStop(1, 'rgba(255,200,120,0)');
+      ctx.fillStyle = tg;
+      ctx.beginPath(); ctx.arc(touchGlow.x, touchGlow.y, 70, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalCompositeOperation = 'source-over';
+  }
+
+  var cap = document.getElementById('cap');
+  var hint = document.getElementById('hint');
+  var nameEl = document.getElementById('name');
+  var seen = { cap: false, hint: false, name: false, tapped: false };
+
+  function frame() {
+    pending = false;
+    var t = nowT();
+    var dt = Math.min(0.05, Math.max(0.001, t - prevT)); prevT = t;
+    step(dt, t);
+    draw(t);
+    if (!seen.cap) { cap.classList.add('on'); seen.cap = true; }
+    if (!seen.hint && t > 6.4) { hint.classList.add('on'); seen.hint = true; }
+    if (!seen.name && t > 9.0) { nameEl.classList.add('on'); seen.name = true; }
+    if (seen.hint && seen.tapped && t > 12) { hint.classList.remove('on'); seen.hint = false; }
+    requestAnimationFrame(loop);
+  }
+  function loop() {
+    if (pending) return;
+    pending = true;
+    requestAnimationFrame(frame);
+  }
+
+  cv.addEventListener('pointerdown', function (e) { seen.tapped = true; onDown(e); loop(); }, { passive: true });
+  cv.addEventListener('touchstart', function (e) { if (e.touches) { seen.tapped = true; onDown(e); loop(); } }, { passive: true });
+  window.addEventListener('resize', function () { layout(); reset(); });
+
+  img.onload = function () { imgOk = true; buildPhoto(); };
+  img.onerror = function () { imgOk = false; };
+  img.src = 'https://kareeem01000.github.io/maha-garden/maha.png';
+
+  layout();
+  reset();
+  start = performance.now(); prevT = 0;
+  loop();
+})();
+</script>
+</body>
+</html>
